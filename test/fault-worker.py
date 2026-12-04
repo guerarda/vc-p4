@@ -18,7 +18,10 @@ if args and args[0] in {"edit", "add", "revert", "delete", "sync"}:
     print(json.dumps({"action": args[0], "clientFile": args[-1]}))
 elif args and args[0] in {"fstat", "where", "info", "client", "print", "filelog", "annotate"}:
     command = args[0]
-    if command == "print":
+    if command == "print" and "-o" in args:
+        with open(args[args.index("-o") + 1], "wb") as out:
+            out.write(b"one\ntwo\nthree\n")
+    elif command == "print":
         sys.stdout.buffer.write(b"one\ntwo\nthree\n")
     elif command == "annotate":
         print(json.dumps({"depotFile": "//test/file", "rev": "1", "type": "text"}))
