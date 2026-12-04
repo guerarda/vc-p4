@@ -85,6 +85,26 @@
                 (should (string-match-p "-two\n\\+changed" (buffer-string)))))
           (diff-hl-show-hunk-hide))))))
 
+(ert-deftest vc-p4-real-gutter-revert-hunk ()
+  (vc-p4-gutter-with-file
+    (save-window-excursion
+      (switch-to-buffer buffer)
+      (dolist (saved '(t nil))
+        (goto-char (point-min)) (forward-line 1)
+        (delete-region (point) (line-end-position)) (insert "changed")
+        (when saved (save-buffer))
+        (vc-p4-gutter-update)
+        (goto-char (point-min)) (forward-line 1)
+        ;; Real use reverts long after the gutter cached its metadata.
+        (maphash (lambda (_ entry) (setf (vc-p4--entry-time entry) 0)) vc-p4--metadata)
+        (let ((diff-hl-ask-before-revert-hunk nil)
+              (vc-suppress-confirm t))
+          (diff-hl-revert-hunk)
+          (vc-p4-integration-drain))
+        (goto-char (point-min)) (forward-line 1)
+        (should (equal (buffer-substring (point) (line-end-position)) "two"))
+        (should-not (buffer-modified-p))))))
+
 (ert-deftest vc-p4-real-gutter-native-revert-converges-without-full-refresh ()
   (vc-p4-gutter-with-file
     (goto-char (point-min)) (forward-line 1)
