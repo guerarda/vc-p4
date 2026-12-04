@@ -140,19 +140,43 @@
       (cl-letf (((symbol-function 'vc-p4--stat)
                  (lambda (&rest _) '((depotFile . "//depot/file"))))
                 ((symbol-function 'vc-p4--run-async)
-                 (lambda (_ cb &rest _) (cl-incf calls) (setq callback cb) 'pending)))
+                 (lambda (_ cb &rest args)
+                   (cl-incf calls)
+                   (setq callback (lambda (bytes)
+                                    (with-temp-file (nth 2 args) (insert bytes))
+                                    (funcall cb '(:status success))))
+                   'pending)))
         (should-not (vc-p4--base file "7"))
         (should-not (vc-p4--base file "7"))
         (should (= calls 1))
-        (funcall callback '(:status success :stdout "base"))
+        (funcall callback "base")
         (should (equal (vc-p4--base file "7") "base"))
         (should-not (vc-p4--base file "#head"))
-        (funcall callback '(:status success :stdout "head"))
+        (funcall callback "head")
         (should (equal (vc-p4--base file "#head") "head"))
         (let ((vc-p4-metadata-ttl -1))
           (should (equal (vc-p4--base file "7") "base"))
           (should-not (vc-p4--base file "#head")))
         (should (= calls 3))))))
+
+(ert-deftest vc-p4-base-avoids-print-to-stdout ()
+  ;; Windows p4 prepends NUL to `print -o -' on a pipe; files stay exact.
+  (vc-p4-test-with-file ""
+    (let ((script (make-temp-file "vc-p4-fake-p4-")))
+      (unwind-protect
+          (vc-p4-test-async
+            (with-temp-file script
+              (insert "#!/bin/sh\nout=\nwhile [ $# -gt 1 ]; do\n"
+                      "  [ \"$1\" = -o ] && out=$2; shift\ndone\n"
+                      "if [ \"$out\" = - ] || [ -z \"$out\" ]; then printf '\\000\\377\\376b'\n"
+                      "else printf '\\377\\376b' > \"$out\"; fi\n"))
+            (set-file-modes script #o700)
+            (let ((vc-p4-program script))
+              (should-not (vc-p4--base file "//depot/file#7"))
+              (vc-p4-test-await (lambda () (vc-p4--base file "//depot/file#7")))
+              (should (equal (vc-p4--base file "//depot/file#7")
+                             (unibyte-string 255 254 ?b)))))
+        (delete-file script)))))
 
 (provide 'vc-p4-tests)
 

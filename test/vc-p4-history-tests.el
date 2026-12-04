@@ -74,7 +74,7 @@
                                        (setq args command)
                                        (should raw) (should immutable) "old contents\n")))
                             (should (equal (vc-p4--base file "//depot/old%23name.txt#2") "old contents\n"))
-                            (should (equal args '("print" "-q" "-o" "-" "//depot/old%23name.txt#2")))))))
+                            (should (equal args '("print" "-q" "//depot/old%23name.txt#2")))))))
 
 (ert-deftest vc-p4-history-revision-buffer-is-async-and-preserves-source ()
   (vc-p4-history-test

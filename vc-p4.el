@@ -319,14 +319,16 @@ P4CONFIG candidate, so creating a nearer configuration invalidates caches."
 
 (defun vc-p4--cached (file args &optional raw immutable)
   "Return cached ARGS for FILE, scheduling missing or expired data.
-RAW requests bytes; otherwise parse JSON.  IMMUTABLE entries do not expire.
+RAW requests bytes of a command taking -o; otherwise parse JSON.
+IMMUTABLE entries do not expire.
 Pending and failed queries return nil, never fabricated metadata or bytes."
   (let* ((file (expand-file-name file))
          (context (vc-p4--context file))
          (table (if raw vc-p4--contents vc-p4--metadata))
          (key (list context file args))
          (entry (gethash key table))
-         (now (float-time)))
+         (now (float-time))
+         temp)
     (unless (and entry
                  (or (vc-p4--entry-job entry)
                      (and (vc-p4--entry-time entry)
@@ -336,10 +338,15 @@ Pending and failed queries return nil, never fabricated metadata or bytes."
                                      vc-p4-retry-delay vc-p4-metadata-ttl))))))
       (setq entry (vc-p4--make-entry))
       (puthash key entry table)
+      ;; Windows p4 prepends NUL to `-o -' output on a pipe; a file is exact.
+      (when raw (setq temp (make-temp-file "vc-p4-print-" t)))
       (setf (vc-p4--entry-job entry)
             (apply #'vc-p4--run-async
                    (if (file-directory-p file) file (file-name-directory file))
                    (lambda (result)
+                     (let ((bytes (when (and temp (eq (plist-get result :status) 'success))
+                                    (vc-p4--local-bytes (expand-file-name "out" temp)))))
+                       (when temp (delete-directory temp t))
                      ;; Refresh can replace the entry while the worker runs.
                      (when (eq entry (gethash key table))
                        (setf (vc-p4--entry-job entry) nil
@@ -347,7 +354,7 @@ Pending and failed queries return nil, never fabricated metadata or bytes."
                        (condition-case err
                            (if (eq (plist-get result :status) 'success)
                                (setf (vc-p4--entry-value entry)
-                                     (if raw (plist-get result :stdout)
+                                     (if raw bytes
                                        (vc-p4--parse-json (plist-get result :stdout))))
                              (signal 'vc-p4-error
                                      (list (format "%s: %s%s%s"
@@ -357,8 +364,10 @@ Pending and failed queries return nil, never fabricated metadata or bytes."
                                                    (plist-get result :stdout)))))
                          (error (setf (vc-p4--entry-error entry) (error-message-string err))
                                 (setq vc-p4-last-error (error-message-string err))))
-                       (vc-p4--notify file context)))
-                   (append (unless raw '("-Mj" "-ztag")) args))))
+                       (vc-p4--notify file context))))
+                   (if raw
+                       (append (list (car args) "-o" (expand-file-name "out" temp)) (cdr args))
+                     (append '("-Mj" "-ztag") args)))))
     (cond ((vc-p4--entry-job entry) (setq vc-p4-status 'pending) nil)
           ((vc-p4--entry-error entry) (setq vc-p4-status 'error) nil)
           (t (vc-p4--entry-value entry)))))
@@ -438,10 +447,10 @@ Explicit invalidation is handled by `vc-p4-refresh', not by a wait here."
         ((null revision) nil)
         ((and (stringp revision)
               (string-match-p "\\`//[^\n\r]+#[0-9]+\\'" revision))
-         (vc-p4--cached file (list "print" "-q" "-o" "-" revision) t t))
+         (vc-p4--cached file (list "print" "-q" revision) t t))
         (t (when-let* ((depot (alist-get 'depotFile (vc-p4--stat file))))
              (vc-p4--cached
-              file (list "print" "-q" "-o" "-"
+              file (list "print" "-q"
                          (concat depot (vc-p4--revision-spec revision))) t
               (string-match-p "\\`[0-9]+\\'" revision))))))
 
