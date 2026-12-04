@@ -112,6 +112,12 @@ metadata invalidation, while configuration/generation guards remain. Changed
 diff switches supersede pending requests. Explicit request settings handle the
 different diff-mode initialization order in Emacs 30 and 31.
 
+`vc-p4-dir.el` lists opened files with one asynchronous `fstat -Ro` and adds
+numbered changelist descriptions with `describe -s`. Listing states come from
+fstat actions without reading contents. Workspace roots come from the server,
+so `vc-dir` on a directory whose lookup is pending opens after it finishes
+instead of failing or waiting.
+
 P4-only native Ediff adapters prepare exact operands through the shared runner
 and pristine cache. Ediff uses decoded, separate buffers, never working buffers.
 Source/focus changes and superseded requests prevent late launches. Cleanup

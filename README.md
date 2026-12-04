@@ -105,6 +105,8 @@ Use `M-x diff-hl-next-hunk` and `M-x diff-hl-previous-hunk` to navigate changes.
 | Annotate the synced revision | `C-x v g` (`vc-annotate`) |
 | Compare revisions or unsaved working text | `M-x vc-p4-compare` |
 | Ediff revisions or unsaved working text | `M-x vc-p4-ediff`, or `M-x vc-ediff` |
+| Opened files and their pending changelists | `C-x v d` (`vc-dir`) |
+| Mark one pending changelist's files in `vc-dir` | `M-x vc-p4-dir-mark-change` |
 | Cancel this file's operation | `M-x vc-p4-cancel-operation` |
 
 In the history buffer, `n` and `p` move between entries; `f` opens the entry's
@@ -137,6 +139,15 @@ run it again. Unchanged snapshots are cleaned up on quit; an edited snapshot is
 retained. Ediff requires text; use `vc-p4-compare` for byte-level or binary
 differences. Files with different buffer-local P4 settings need separate
 working-text requests. Ediff compares one file at a time.
+
+`vc-dir` lists files opened under the directory, each followed by its pending
+changelist (`@456` or `default`) and description. The header lists the pending
+changelists with file counts; click one to mark its files, then `=` diffs them
+together. With nothing marked, `M-x vc-ediff` compares the file at point; like
+native VC, Ediff takes one file at a time. Files
+appear when opened; modified but unopened files need reconcile, which is not
+supported yet. A first `C-x v d` in a directory opens once its P4 workspace
+lookup finishes.
 
 Commands return while P4 runs. Checkout, registration and interactive revert
 continue automatically when required metadata arrives. Editing the initiating
@@ -185,7 +196,8 @@ For a guided check and uninstall instructions, see
 
 ## Limitations
 
-- Submit, pending changelist management and `vc-dir` are not implemented yet.
+- Submit and pending changelist management are not implemented yet. `vc-dir`
+  lists opened files only; unknown and ignored files are not shown.
 - File operations support individual local paths. Directory operations,
   cross-workspace moves and revision-changing checkout use the P4 CLI.
 - P4 revert confirms the files to discard without a synchronous diff preview.

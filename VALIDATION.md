@@ -32,6 +32,7 @@ mutation has finished, explicitly reload the backend and its companion modules:
 (load-file "/path/to/p4vc/vc-p4-history.el")
 (load-file "/path/to/p4vc/vc-p4-annotate.el")
 (load-file "/path/to/p4vc/vc-p4-compare.el")
+(load-file "/path/to/p4vc/vc-p4-dir.el")
 ```
 
 ## Five-minute check
@@ -114,6 +115,10 @@ details. Revert only the disposable edit after checking.
    working bytes and unsaved text must remain intact. Quit the session normally.
    Unchanged snapshots should disappear; edited snapshots should be retained.
    Moving away during pending acquisition must not open an obsolete session.
+9. Run `C-x v d` on the workspace root. Opened files should appear with their
+   pending changelist and description; the header lists each changelist with
+   its file count. Click a changelist label to mark its files and press `=`.
+   With nothing marked, `M-x vc-ediff` on a file line opens Ediff.
 
 ## Native editing lifecycle
 
