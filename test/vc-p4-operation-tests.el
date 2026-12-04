@@ -46,7 +46,7 @@
 (ert-deftest vc-p4-checkout-rejects-partial-errors-and-empty-success ()
   (dolist (result '((:status success :stdout "{\"action\":\"edit\"}\n{\"severity\":3,\"data\":\"denied\"}\n")
                     (:status success :stdout "{\"severity\":2,\"data\":\"not in view\"}\n")
-                    (:status error :stderr "exclusive lock held")))
+                    (:status error :stdout "exclusive lock held")))
     (vc-p4-test-operation
       (setq buffer-read-only t)
       (let ((operation (vc-checkout file)))
@@ -137,7 +137,7 @@
     (cl-letf (((symbol-function 'vc-p4-registered) (lambda (_) nil)))
       (vc-file-setprop file 'vc-backend 'none)
       (vc-register (list 'P4 (list file)))
-      (vc-p4-test-complete-operation job '(:status error :stderr "not in view"))
+      (vc-p4-test-complete-operation job '(:status error :stdout "not in view"))
       (should-not (eq (vc-file-getprop file 'vc-backend) 'P4))
       (should (equal (buffer-string) "original\n"))
       (should (file-exists-p file)))))
@@ -223,7 +223,7 @@
             (unwind-protect
                 (progn
                   (with-temp-file file (insert "partially changed\n"))
-                  (vc-p4-test-complete-operation job (list :status status :stderr "failure"))
+                  (vc-p4-test-complete-operation job (list :status status :stdout "failure"))
                   (should (equal (vc-p4--local-bytes (expand-file-name "1" recovery)) "original\n"))
                   (should (file-exists-p (expand-file-name "files.el" recovery)))
                   (should (equal (buffer-string) "original\n"))
@@ -247,7 +247,7 @@
               ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
       (vc-delete-file file)
       (should (file-exists-p file))
-      (vc-p4-test-complete-operation job '(:status error :stderr "denied"))
+      (vc-p4-test-complete-operation job '(:status error :stdout "denied"))
       (should (file-exists-p file))
       (should (buffer-live-p (current-buffer)))
       (should (equal (buffer-string) "original\n")))))
@@ -292,7 +292,7 @@
               (should (equal (vc-p4--job-command job) '("-Mj" "-ztag" "move" "source" "target")))
               (funcall (vc-p4--job-prepare job))
               (should (equal (vc-p4--operation-recovery operation) recovery))
-              (vc-p4-test-complete-operation job '(:status error :stderr "move denied"))
+              (vc-p4-test-complete-operation job '(:status error :stdout "move denied"))
               (should-not (vc-p4--operation-for file))
               (should (equal (vc-p4--local-bytes (expand-file-name "1" recovery)) "original\n")))
           (delete-directory recovery t))))))
@@ -361,7 +361,7 @@
 (ert-deftest vc-p4-failed-add-remains-visible-after-background-publication ()
   (vc-p4-test-operation
    (vc-p4-register (list file))
-   (vc-p4-test-complete-operation job '(:status error :stderr "denied"))
+   (vc-p4-test-complete-operation job '(:status error :stdout "denied"))
    (cl-letf (((symbol-function 'vc-p4-registered) (lambda (_) nil)))
      (vc-p4--publish (current-buffer) file (vc-p4--context file)))
    (should (equal vc-mode " P4!"))
@@ -522,7 +522,7 @@
         (should vc-p4--waiting-command)
         (should (equal (vc-p4--job-command job) '("rev-parse" "--is-inside-work-tree")))
         (funcall (vc-p4--job-callback job)
-                 '(:status error :exit-code 128 :stderr "fatal: not a git repository"))
+                 '(:status error :exit-code 128 :stdout "fatal: not a git repository"))
         (vc-p4-test-await (lambda () (equal (nth 2 (vc-p4--job-command job)) "add")))
         (vc-p4-test-complete-operation job)))))
 
@@ -541,8 +541,8 @@
 (ert-deftest vc-p4-registration-git-probe-failure-does-not-add ()
   (dolist (result '((:status timeout :detail "Git timed out")
                     (:status error :detail "Git executable missing")
-                    (:status error :exit-code 128 :stderr "fatal: detected dubious ownership in repository")
-                    (:status error :exit-code 128 :stderr "fatal: Permission denied")))
+                    (:status error :exit-code 128 :stdout "fatal: detected dubious ownership in repository")
+                    (:status error :exit-code 128 :stdout "fatal: Permission denied")))
     (vc-p4-test-operation
       (let ((vc-handled-backends '(Git P4)))
         (cl-letf (((symbol-function 'vc-find-root) (lambda (&rest _) "/git/"))

@@ -187,9 +187,8 @@ KEEP-TEXT skips reload for a move.  Newer buffer edits are always preserved."
   "Require a confirmed file action in RESULT, preserving server diagnostics."
   (unless (eq (plist-get result :status) 'success)
     (signal 'vc-p4-error
-            (list (format "%s: %s%s%s" (plist-get result :status)
+            (list (format "%s: %s%s" (plist-get result :status)
                           (or (plist-get result :detail) "")
-                          (or (plist-get result :stderr) "")
                           (or (plist-get result :stdout) "")))))
   (let ((records (vc-p4--parse-json (plist-get result :stdout))))
     (unless (cl-some (lambda (record) (alist-get 'action record)) records)
@@ -397,11 +396,11 @@ Changing to REVISION is a sync operation and is not implemented here."
                                 (eq (plist-get git-result :exit-code) 128)
                                 (string-match-p
                                  "not a git repository\\|invalid gitfile format\\|no path in gitfile"
-                                 (or (plist-get git-result :stderr) ""))))
+                                 (or (plist-get git-result :stdout) ""))))
                  (signal 'vc-p4-error
                          (list "Git discovery failed"
                                (or (plist-get git-result :detail)
-                                   (plist-get git-result :stderr))))))
+                                   (plist-get git-result :stdout))))))
              (cond ((and git-result
                          (eq (plist-get git-result :status) 'success)
                          (equal (string-trim (plist-get git-result :stdout)) "true"))

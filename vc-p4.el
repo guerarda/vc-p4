@@ -26,11 +26,13 @@
 (defvar vc-p4-last-error nil "Most recent P4 failure, for diagnostics.")
 (define-error 'vc-p4-error "Perforce command failed")
 
-(defcustom vc-p4-max-processes 4 "Maximum concurrent asynchronous P4 commands."
+(defcustom vc-p4-max-processes (if (eq system-type 'windows-nt) 2 4)
+  "Maximum concurrent asynchronous P4 commands.
+Native Windows Emacs has only 64 descriptors, shared with language servers."
   :type 'natnum)
 (cl-defstruct (vc-p4--job (:constructor vc-p4--make-job))
   directory command environment exec-path callback timeout
-  process stderr-process output errors timer result done prepare deadline)
+  process output timer result done prepare deadline)
 (defvar vc-p4--queue nil)
 (defvar vc-p4--active nil)
 (defvar vc-p4--dispatch-timer nil)
@@ -54,30 +56,15 @@ Release all resources before delivering the result to its callback."
                                      (process-exit-status (vc-p4--job-process job)))
                         :stdout (if (buffer-live-p (vc-p4--job-output job))
                                     (with-current-buffer (vc-p4--job-output job)
-                                      (buffer-string)) "")
-                        :stderr (if (buffer-live-p (vc-p4--job-errors job))
-                                    (with-current-buffer (vc-p4--job-errors job)
                                       (buffer-string)) ""))))
       (when (timerp (vc-p4--job-timer job))
         (cancel-timer (vc-p4--job-timer job)))
       (setf (vc-p4--job-timer job) nil)
-      (dolist (process (list (vc-p4--job-process job)
-                            (vc-p4--job-stderr-process job)))
-        (when (processp process)
-          (set-process-sentinel process #'ignore)
-          ;; Native Windows Emacs can leak descriptors when an unused pipe
-          ;; is deleted before its reader thread starts.  Give that thread
-          ;; a chance to start after interrupted/failed subprocess creation.
-          ;; A zero timeout does not help; restrict this wait to this pipe
-          ;; and inhibit timers.  This is a timing-based workaround.
-          (when (and (eq system-type 'windows-nt)
-                     (null (vc-p4--job-process job))
-                     (eq process (vc-p4--job-stderr-process job))
-                     (process-live-p process))
-            (accept-process-output process 0.001 nil 1))
-          (delete-process process)))
-      (dolist (buffer (list (vc-p4--job-output job) (vc-p4--job-errors job)))
-        (when (buffer-live-p buffer) (kill-buffer buffer)))
+      (when-let* ((process (vc-p4--job-process job)))
+        (set-process-sentinel process #'ignore)
+        (delete-process process))
+      (when (buffer-live-p (vc-p4--job-output job))
+        (kill-buffer (vc-p4--job-output job)))
       (setq vc-p4--active (delq job vc-p4--active)
             vc-p4--queue (delq job vc-p4--queue))
       (setf (vc-p4--job-result job) result)
@@ -88,11 +75,12 @@ Release all resources before delivering the result to its callback."
                         (error-message-string err)))))))
 
 (defun vc-p4--completed (job)
-  "Deliver JOB only after both output streams have closed."
-  (let ((process (vc-p4--job-process job))
-        (stderr (vc-p4--job-stderr-process job)))
-    (when (and process (memq (process-status process) '(exit signal failed))
-               stderr (not (process-live-p stderr)))
+  "Deliver JOB once its process has exited, with all output read."
+  (let ((process (vc-p4--job-process job)))
+    (when (and process (memq (process-status process) '(exit signal failed)))
+      ;; A poll can see the exit before Emacs reads the last output.
+      ;; Without a timeout this only reads output already available.
+      (while (accept-process-output process 0 nil 1))
       (vc-p4--finish job (if (and (eq (process-status process) 'exit)
                                 (zerop (process-exit-status process)))
                                'success 'error)))))
@@ -119,19 +107,13 @@ Check local process states without waiting or issuing another P4 command."
         (let ((default-directory (vc-p4--job-directory job))
             (process-environment (vc-p4--job-environment job))
             (exec-path (vc-p4--job-exec-path job)))
-        (setf (vc-p4--job-output job) (generate-new-buffer " *vc-p4-async-output*")
-              (vc-p4--job-errors job) (generate-new-buffer " *vc-p4-async-error*"))
-        (dolist (buffer (list (vc-p4--job-output job) (vc-p4--job-errors job)))
-          (with-current-buffer buffer (set-buffer-multibyte nil)))
-        (setf (vc-p4--job-stderr-process job)
-              (make-pipe-process
-               :name "vc-p4-stderr" :buffer (vc-p4--job-errors job)
-               :coding 'no-conversion :noquery t
-               :sentinel (lambda (_process _event) (vc-p4--completed job))))
+        (setf (vc-p4--job-output job) (generate-new-buffer " *vc-p4-async-output*"))
+        (with-current-buffer (vc-p4--job-output job) (set-buffer-multibyte nil))
+        ;; Merge stderr: a separate stderr pipe costs scarce Windows
+        ;; descriptors.  P4 -Mj reports messages as JSON on stdout anyway.
         (setf (vc-p4--job-process job)
               (make-process
                :name "vc-p4-async" :buffer (vc-p4--job-output job)
-               :stderr (vc-p4--job-stderr-process job)
                :command (vc-p4--job-command job)
                :connection-type 'pipe :coding 'no-conversion :noquery t
                :sentinel (lambda (_process _event) (vc-p4--completed job))))
@@ -155,7 +137,7 @@ Check local process states without waiting or issuing another P4 command."
 (defun vc-p4--run-async (directory callback &rest args)
   "Queue P4 ARGS in DIRECTORY and return a cancellable job immediately.
 CALLBACK receives a plist with :status (success, error, timeout or cancelled),
-:stdout and :stderr as raw bytes, :exit-code and optional :detail.
+:stdout as raw bytes with stderr merged, :exit-code and optional :detail.
 Normal completion is deferred.  Cancellation delivers its callback immediately.
 The timeout begins when the job starts; queued jobs consume no processes.
 Callbacks must tolerate obsolete consumers and must not block."
@@ -181,14 +163,12 @@ Enforce a deadline and
 clean up processes and buffers on errors and keyboard quit."
   (let ((default-directory (file-name-as-directory directory))
         (out (generate-new-buffer " *vc-p4-output*"))
-        (err (generate-new-buffer " *vc-p4-error*"))
         process)
     (unwind-protect
         (progn
           (with-current-buffer out (set-buffer-multibyte nil))
-          (with-current-buffer err (set-buffer-multibyte nil))
           (setq process
-                (make-process :name "vc-p4" :buffer out :stderr err
+                (make-process :name "vc-p4" :buffer out
                               :command (cons vc-p4-program args)
                               :connection-type 'pipe :coding 'no-conversion
                               :noquery t :sentinel #'ignore))
@@ -206,16 +186,12 @@ clean up processes and buffers on errors and keyboard quit."
           (accept-process-output process 0.01)
           (unless (zerop (process-exit-status process))
             (signal 'vc-p4-error
-                    (list (format "P4 exited %s: %s%s"
+                    (list (format "P4 exited %s: %s"
                                   (process-exit-status process)
-                                  (with-current-buffer err (buffer-string))
                                   (with-current-buffer out (buffer-string))))))
           (with-current-buffer out (buffer-string)))
       (when (and process (process-live-p process)) (delete-process process))
-      (when-let* ((stderr-process (get-buffer-process err)))
-        (delete-process stderr-process))
-      (kill-buffer out)
-      (kill-buffer err))))
+      (kill-buffer out))))
 
 (defun vc-p4--parse-json (output)
   "Parse newline-delimited P4 JSON OUTPUT; reject error records."
@@ -357,10 +333,9 @@ Pending and failed queries return nil, never fabricated metadata or bytes."
                                      (if raw bytes
                                        (vc-p4--parse-json (plist-get result :stdout))))
                              (signal 'vc-p4-error
-                                     (list (format "%s: %s%s%s"
+                                     (list (format "%s: %s%s"
                                                    (plist-get result :status)
                                                    (or (plist-get result :detail) "")
-                                                   (plist-get result :stderr)
                                                    (plist-get result :stdout)))))
                          (error (setf (vc-p4--entry-error entry) (error-message-string err))
                                 (setq vc-p4-last-error (error-message-string err))))

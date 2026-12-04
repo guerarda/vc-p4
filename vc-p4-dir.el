@@ -79,7 +79,7 @@ Each entry's extra is its pending changelist: \"default\" or a number."
                    (progn
                      (unless (eq (plist-get result :status) 'success)
                        (signal 'vc-p4-error
-                               (list (string-trim (concat (plist-get result :stderr)
+                               (list (string-trim (concat (plist-get result :stdout)
                                                           (or (plist-get result :detail) ""))))))
                      (let* ((records (cl-remove-if-not
                                       (lambda (record) (alist-get 'clientFile record))

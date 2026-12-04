@@ -65,11 +65,6 @@
       (should (equal (vc-p4--run temporary-file-directory "-c" "printf done")
                      "done")))))
 
-(ert-deftest vc-p4-process-keeps-stderr-out-of-content ()
-  (let ((vc-p4-program "/bin/sh"))
-    (should (equal (vc-p4--run temporary-file-directory "-c"
-                               "printf content; printf diagnostic >&2") "content"))))
-
 (ert-deftest vc-p4-process-reports-failure ()
   (let ((vc-p4-program "/bin/sh"))
     (should-error (vc-p4--run temporary-file-directory "-c"
@@ -383,22 +378,35 @@
             (should (string-match-p (regexp-quote "-original\n+changed\n") (buffer-string)))
             (should-not (string-match-p "\r" (buffer-string)))))))))
 
-(ert-deftest vc-p4-async-preserves-bytes-arguments-and-stderr ()
+(ert-deftest vc-p4-async-preserves-bytes-and-merges-stderr ()
   (vc-p4-test-async
     (let* (result
            (job (vc-p4--run-async
                  temporary-file-directory (lambda (value) (setq result value))
-                 "-c" "printf '%s' \"$1\"; printf '\\000\\377'; printf diagnostic >&2"
+                 "-c" "printf '%s' \"$1\"; printf '\\000\\377'; printf diagnostic >&2; sleep 0.2"
                  "test" "a b; $(false) * # @")))
       (should-not result)
+      (vc-p4-test-await (lambda () (vc-p4--job-process job)))
+      ;; Windows Emacs has 64 descriptors; a job holds only its child's pipes.
+      (should-not (cl-find 'pipe (process-list) :key #'process-type))
       (vc-p4-test-await (lambda () result))
       (should (eq (plist-get result :status) 'success))
       (should (equal (plist-get result :stdout)
-                     (concat "a b; $(false) * # @" (unibyte-string 0 255))))
-      (should (equal (plist-get result :stderr) "diagnostic"))
+                     (concat "a b; $(false) * # @" (unibyte-string 0 255) "diagnostic")))
       (should-not (buffer-live-p (vc-p4--job-output job)))
-      (should-not (buffer-live-p (vc-p4--job-errors job)))
       (should-not (vc-p4--job-timer job)))))
+
+(ert-deftest vc-p4-sync-run-creates-no-pipe-process ()
+  (let ((vc-p4-program "/bin/sh") (pipes 0))
+    (cl-letf (((symbol-function 'accept-process-output)
+               (let ((original (symbol-function 'accept-process-output)))
+                 (lambda (&rest args)
+                   (cl-incf pipes (cl-count 'pipe (process-list) :key #'process-type))
+                   (apply original args)))))
+      (should (equal (vc-p4--run temporary-file-directory "-c"
+                                 "printf out; printf err >&2; sleep 0.1")
+                     "outerr")))
+    (should (zerop pipes))))
 
 (ert-deftest vc-p4-async-returns-without-waiting-and-cancels-once ()
   (vc-p4-test-async
@@ -430,28 +438,12 @@
                  "-c" "sleep 0.1; printf content; printf diagnostic >&2")))
       (vc-p4-test-await (lambda () (vc-p4--job-process job)))
       ;; Emulate missing terminal notifications while retaining actual process
-      ;; states and both unmodified output filters.
+      ;; states and the unmodified output filter.
       (set-process-sentinel (vc-p4--job-process job) #'ignore)
-      (set-process-sentinel (vc-p4--job-stderr-process job) #'ignore)
       (vc-p4-test-await (lambda () result))
       (should (eq (plist-get result :status) 'success))
-      (should (equal (plist-get result :stdout) "content"))
-      (should (equal (plist-get result :stderr) "diagnostic"))
+      (should (equal (plist-get result :stdout) "contentdiagnostic"))
       (should-not (vc-p4--job-timer job)))))
-
-(ert-deftest vc-p4-async-completion-waits-for-held-stderr-without-notifications ()
-  (vc-p4-test-async
-    (let* (result
-           (job (vc-p4--run-async
-                 temporary-file-directory (lambda (value) (setq result value))
-                 "-c" "printf content; (sleep 0.1; printf late-diagnostic >&2) &")))
-      (vc-p4-test-await (lambda () (vc-p4--job-process job)))
-      (set-process-sentinel (vc-p4--job-process job) #'ignore)
-      (set-process-sentinel (vc-p4--job-stderr-process job) #'ignore)
-      (vc-p4-test-await (lambda () result))
-      (should (eq (plist-get result :status) 'success))
-      (should (equal (plist-get result :stdout) "content"))
-      (should (equal (plist-get result :stderr) "late-diagnostic")))))
 
 (ert-deftest vc-p4-async-timeout-releases-queue ()
   (vc-p4-test-async
@@ -491,7 +483,7 @@
       (vc-p4-test-await (lambda () result))
       (should (eq (plist-get result :status) 'error))
       (should (= (plist-get result :exit-code) 7))
-      (should (equal (plist-get result :stderr) "denied"))
+      (should (equal (plist-get result :stdout) "partialdenied"))
       (setq result nil)
       (let ((vc-p4-program "/nonexistent/p4"))
         (vc-p4--run-async temporary-file-directory (lambda (value) (setq result value))))
@@ -517,8 +509,7 @@
        "-c" "i=0; while [ $i -lt 10000 ]; do printf abcdefgh; printf 12345678 >&2; i=$((i+1)); done")
       (vc-p4-test-await (lambda () result))
       (should (eq (plist-get result :status) 'success))
-      (should (= (length (plist-get result :stdout)) 80000))
-      (should (= (length (plist-get result :stderr)) 80000)))))
+      (should (= (length (plist-get result :stdout)) 160000)))))
 
 (ert-deftest vc-p4-async-callback-error-does-not-stop-queue ()
   (vc-p4-test-async
@@ -567,7 +558,7 @@
       (cl-letf (((symbol-function 'vc-p4--run-async)
                  (lambda (_ cb &rest _) (cl-incf calls) (setq callback cb) 'pending)))
         (vc-p4--stat file)
-        (funcall callback '(:status error :stderr "Login expired" :stdout ""))
+        (funcall callback '(:status error :stdout "Login expired"))
         (dotimes (_ 20) (should-not (vc-p4-state file)))
         (should (= calls 1))
         (should (string-match-p "Login expired" vc-p4-last-error))
@@ -703,32 +694,3 @@
           (should (vc-p4--diff-task-done task))
           (should-not (process-live-p (vc-p4--diff-task-gate task)))
           (should-not vc-p4--diff-tasks))))))
-
-(ert-deftest vc-p4-startup-failure-waits-for-unused-windows-pipe ()
-  (dolist (platform '(windows-nt darwin))
-    (dolist (failure '(quit error))
-      (let* ((vc-p4--active nil) (vc-p4--queue nil)
-             (callbacks 0) waits
-             (job (vc-p4--make-job
-                   :directory temporary-file-directory
-                   :environment process-environment :exec-path exec-path
-                   :command '("unused")
-                   :callback (lambda (_) (cl-incf callbacks)))))
-        (cl-letf (((symbol-function 'make-process)
-                   (lambda (&rest _) (signal failure nil)))
-                  ((symbol-function 'accept-process-output)
-                   (lambda (pipe &rest args)
-                     (should (process-live-p pipe))
-                     (push (cons pipe args) waits))))
-          (let ((system-type platform)) (vc-p4--start job)))
-        (should (= callbacks 1))
-        (should (eq (plist-get (vc-p4--job-result job) :status)
-                    (if (eq failure 'quit) 'cancelled 'error)))
-        (should (equal waits
-                       (when (eq platform 'windows-nt)
-                         (list (list (vc-p4--job-stderr-process job)
-                                     0.001 nil 1)))))
-        (should-not (process-live-p (vc-p4--job-stderr-process job)))
-        (should-not (buffer-live-p (vc-p4--job-output job)))
-        (should-not (buffer-live-p (vc-p4--job-errors job)))
-        (should-not vc-p4--active)))))

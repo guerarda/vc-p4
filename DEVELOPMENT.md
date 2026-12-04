@@ -60,10 +60,11 @@ Operation regressions also exercise queued preparation, live-worker input,
 timeout/cancellation, overlapping files, recovery copies, save guards, newer
 buffer text, backend/configuration changes and fresh-process autoloading.
 Active workers also receive a bounded local process-state check. This settles
-completed processes whose terminal notification was missed, while retaining
-full stdout/stderr and the original deadline. It issues no P4 queries and never
-replays a command. Regressions suppress both stream notifications and retain a
-late stderr writer. A real Emacs 30.2 revert run reproduced a false timeout
+completed processes whose terminal notification was missed, reading any
+remaining output first and keeping the original deadline. It issues no P4
+queries and never replays a command. Workers merge stderr into stdout: a
+separate stderr pipe used scarce Windows descriptors, and P4 `-Mj` reports
+messages as JSON on stdout. A real Emacs 30.2 revert run reproduced a false timeout
 after the process had exited successfully with both streams closed; the corrected
 runner passes that server test. The forced file-notify ordering also sets the
 notification flag exactly as the native callback does.

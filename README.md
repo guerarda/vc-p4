@@ -208,7 +208,8 @@ For a guided check and uninstall instructions, see
   requests can still wait for the local `diff` executable.
 - Background workers time out after `vc-p4-command-timeout` (10 seconds by
   default). Failed queries back off for `vc-p4-retry-delay` (10 seconds).
-  At most `vc-p4-max-processes` workers (default 4) run concurrently;
+  At most `vc-p4-max-processes` workers (default 4, 2 on Windows) run
+  concurrently, each with stderr merged into stdout;
   `vc-p4-max-pending-diffs` limits pending diff pipelines (default 32).
   `vc-p4-max-pending-views` similarly bounds history and revision views.
 - There is no background polling for external workspace changes.
