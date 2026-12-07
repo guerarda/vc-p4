@@ -90,6 +90,30 @@ Return the changelist number."
       (vc-p4--run dir "reopen" "-c" "default" (vc-p4--escape opened))
       (vc-p4--run dir "change" "-d" change))))
 
+;; A Git repository enclosing the workspace (e.g. dotfiles in ~) must not
+;; win just because P4 answers later.
+(ert-deftest vc-p4-real-dir-prefers-workspace-inside-git ()
+  (let* ((dir (file-name-as-directory (getenv "VC_P4_TEST_ROOT")))
+         (outer (file-name-directory (directory-file-name dir)))
+         (git (expand-file-name ".git" outer))
+         (vc-handled-backends '(Git P4))
+         buffer)
+    (call-process "git" nil nil nil "init" "-q" outer)
+    (unwind-protect
+        (progn
+          (clrhash vc-p4--metadata)
+          (vc-dir dir)
+          (let ((deadline (+ (float-time) 10)))
+            (while (and (not (setq buffer (vc-p4-dir-test-buffer dir)))
+                        (< (float-time) deadline))
+              (accept-process-output nil 0.01)))
+          (should buffer)
+          (should (eq (buffer-local-value 'vc-dir-backend buffer) 'P4))
+          (vc-p4-integration-drain))
+      (when (buffer-live-p buffer)
+        (let ((kill-buffer-query-functions nil)) (kill-buffer buffer)))
+      (delete-directory git t))))
+
 (ert-deftest vc-p4-real-dir-outside-view-is-empty ()
   (let* ((dir (file-name-as-directory
                (expand-file-name "excluded" (getenv "VC_P4_TEST_ROOT"))))

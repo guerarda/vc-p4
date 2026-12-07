@@ -200,6 +200,16 @@ PROCESS-BUFFER identifies the vc-dir buffer."
   (with-temp-buffer
     (or (vc-p4-root dir) (and (eq vc-p4-status 'pending) 'pending))))
 
+(defun vc-p4-dir--backend (dir root)
+  "Return P4, or another backend whose root for DIR is deeper than ROOT."
+  (let* ((other (let ((vc-handled-backends (remq 'P4 vc-handled-backends)))
+                  (vc-responsible-backend dir t)))
+         (other-root (and other (vc-call-backend other 'responsible-p dir))))
+    (if (and (stringp other-root)
+             (> (length (expand-file-name other-root)) (length (expand-file-name root))))
+        other
+      'P4)))
+
 (defun vc-p4-dir--open-when-known (original dir deadline)
   "Call ORIGINAL on DIR once its P4 lookup settles, until DEADLINE."
   (pcase (vc-p4-dir--root dir)
@@ -207,15 +217,14 @@ PROCESS-BUFFER identifies the vc-dir buffer."
      (if (> (float-time) deadline)
          (message "P4 workspace lookup for %s timed out" dir)
        (run-at-time 0.05 nil #'vc-p4-dir--open-when-known original dir deadline)))
-    ('nil (message "No VC backend is responsible for %s" dir))
-    (_ (funcall original dir 'P4))))
+    ('nil (funcall original dir))
+    (root (funcall original dir (vc-p4-dir--backend dir root)))))
 
 (defun vc-p4-dir--vc-dir (original dir &optional backend)
   "Open ORIGINAL's vc-dir on DIR after a pending P4 lookup, without waiting.
-Workspace mappings come from the server, so a directory can be unknown
-when `vc-dir' asks which backend is responsible."
-  (if (or backend (vc-responsible-backend dir t)
-          (not (eq (vc-p4-dir--root dir) 'pending)))
+Workspace mappings come from the server, so P4 can be unknown when
+`vc-dir' picks a backend, and an enclosing repository would win."
+  (if (or backend (not (eq (vc-p4-dir--root dir) 'pending)))
       (funcall original dir backend)
     (message "Looking up P4 workspace for %s..." dir)
     (vc-p4-dir--open-when-known original dir (+ (float-time) vc-p4-command-timeout))))
