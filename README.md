@@ -107,6 +107,7 @@ Use `M-x diff-hl-next-hunk` and `M-x diff-hl-previous-hunk` to navigate changes.
 | Ediff revisions or unsaved working text | `M-x vc-p4-ediff`, or `M-x vc-ediff` |
 | Opened files and their pending changelists | `C-x v d` (`vc-dir`) |
 | Mark one pending changelist's files in `vc-dir` | `M-x vc-p4-dir-mark-change` |
+| Pick a pending changelist; list its files workspace-wide | `M-x vc-p4-dir-change` |
 | Cancel this file's operation | `M-x vc-p4-cancel-operation` |
 
 In the history buffer, `n` and `p` move between entries; `f` opens the entry's
@@ -148,6 +149,10 @@ native VC, Ediff takes one file at a time. Files
 appear when opened; modified but unopened files need reconcile, which is not
 supported yet. A first `C-x v d` in a directory opens once its P4 workspace
 lookup finishes.
+
+`M-x vc-p4-dir-change` picks one of your pending changelists and opens `vc-dir`
+on the workspace root, limited to that changelist's files. Choose `all`, or run
+plain `C-x v d` on the root, to list every opened file again.
 
 Commands return while P4 runs. Checkout, registration and interactive revert
 continue automatically when required metadata arrives. Editing the initiating

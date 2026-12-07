@@ -995,6 +995,7 @@ cached baselines and may run local diff; automatic gutters always use ASYNC."
 (autoload 'vc-p4-dir-printer "vc-p4-dir")
 (autoload 'vc-p4-dir-status-fileinfo-extra "vc-p4-dir")
 (autoload 'vc-p4-dir-mark-change "vc-p4-dir" nil t)
+(autoload 'vc-p4-dir-change "vc-p4-dir" nil t)
 (autoload 'vc-p4-dir--vc-dir "vc-p4-dir")
 (advice-add 'vc-ediff :around #'vc-p4-compare--vc-ediff)
 (advice-add 'vc-version-ediff :around #'vc-p4-compare--vc-version-ediff)

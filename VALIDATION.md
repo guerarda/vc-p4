@@ -119,6 +119,8 @@ details. Revert only the disposable edit after checking.
    pending changelist and description; the header lists each changelist with
    its file count. Click a changelist label to mark its files and press `=`.
    With nothing marked, `M-x vc-ediff` on a file line opens Ediff.
+   Then run `M-x vc-p4-dir-change` and pick a numbered changelist. Only its
+   files should be listed, from the whole workspace, under `Changelist:`.
 
 ## Native editing lifecycle
 

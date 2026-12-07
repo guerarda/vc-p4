@@ -13,6 +13,9 @@
 (defvar-local vc-p4-dir--job nil "Running status job of a vc-dir process buffer.")
 (defvar-local vc-p4-dir--descriptions nil
   "Alist of (CHANGE . DESCRIPTION) for numbered changelists in a vc-dir buffer.")
+(defvar-local vc-p4-dir--filter nil
+  "Pending changelist this vc-dir buffer is limited to, or nil for all.")
+(defvar vc-p4-dir--requested nil "Changelist filter for the `vc-dir' being opened.")
 
 (defun vc-p4-dir--state (record)
   "Return the VC state of fstat RECORD without reading file contents."
@@ -145,10 +148,14 @@ PROCESS-BUFFER identifies the vc-dir buffer."
 
 (defun vc-p4-dir-extra-headers (_dir)
   "List pending changelists of the listed files; each label marks its files."
-  (let ((changes (vc-p4-dir--changes)))
+  (let* ((filter vc-p4-dir--filter)
+         (changes (if filter
+                      (list (cons filter (or (cdr (assoc filter (vc-p4-dir--changes))) 0)))
+                    (vc-p4-dir--changes)))
+         (title (if filter "Changelist: " "Changelists: ")))
     (if (null changes) ""
       (concat
-       (propertize "Changelists: " 'face 'vc-dir-header)
+       (propertize title 'face 'vc-dir-header)
        (mapconcat
         (lambda (entry)
           (let ((summary (vc-p4-dir--summary (car entry))))
@@ -159,7 +166,7 @@ PROCESS-BUFFER identifies the vc-dir buffer."
                                         (if summary (concat " " summary) ""))
                                 'face 'vc-dir-header-value))))
         changes
-        (concat "\n" (make-string (length "Changelists: ") ?\s)))
+        (concat "\n" (make-string (length title) ?\s)))
        "\n"))))
 
 (defun vc-p4-dir-printer (info)
@@ -200,6 +207,32 @@ PROCESS-BUFFER identifies the vc-dir buffer."
   (with-temp-buffer
     (or (vc-p4-root dir) (and (eq vc-p4-status 'pending) 'pending))))
 
+(defun vc-p4-dir--filter-update (args)
+  "Limit `vc-dir-update' ARGS to the buffer's changelist filter.
+Listed files that left the changelist are removed."
+  (let* ((buffer (nth 1 args))
+         (change (and (buffer-live-p buffer)
+                      (buffer-local-value 'vc-p4-dir--filter buffer))))
+    (if (not change) args
+      (let (keep gone)
+        (dolist (entry (car args))
+          (if (equal (nth 2 entry) change) (push entry keep) (push (car entry) gone)))
+        (when gone
+          (with-current-buffer buffer
+            (ewoc-filter vc-ewoc (lambda (info)
+                                   (or (vc-dir-fileinfo->directory info)
+                                       (not (member (vc-dir-fileinfo->name info) gone)))))))
+        (cons (nreverse keep) (cdr args))))))
+(advice-add 'vc-dir-update :filter-args #'vc-p4-dir--filter-update)
+
+(defun vc-p4-dir--open (original dir backend)
+  "Call ORIGINAL on DIR and BACKEND, then apply the requested changelist filter."
+  (let* ((change vc-p4-dir--requested)
+         (buffer (funcall original dir backend)))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer (setq vc-p4-dir--filter change)))
+    buffer))
+
 (defun vc-p4-dir--backend (dir root)
   "Return P4, or another backend whose root for DIR is deeper than ROOT."
   (let* ((other (let ((vc-handled-backends (remq 'P4 vc-handled-backends)))
@@ -217,17 +250,62 @@ PROCESS-BUFFER identifies the vc-dir buffer."
      (if (> (float-time) deadline)
          (message "P4 workspace lookup for %s timed out" dir)
        (run-at-time 0.05 nil #'vc-p4-dir--open-when-known original dir deadline)))
-    ('nil (funcall original dir))
-    (root (funcall original dir (vc-p4-dir--backend dir root)))))
+    ('nil (vc-p4-dir--open original dir nil))
+    (root (vc-p4-dir--open original dir (vc-p4-dir--backend dir root)))))
 
 (defun vc-p4-dir--vc-dir (original dir &optional backend)
   "Open ORIGINAL's vc-dir on DIR after a pending P4 lookup, without waiting.
 Workspace mappings come from the server, so P4 can be unknown when
 `vc-dir' picks a backend, and an enclosing repository would win."
   (if (or backend (not (eq (vc-p4-dir--root dir) 'pending)))
-      (funcall original dir backend)
+      (vc-p4-dir--open original dir backend)
     (message "Looking up P4 workspace for %s..." dir)
     (vc-p4-dir--open-when-known original dir (+ (float-time) vc-p4-command-timeout))))
+
+(defun vc-p4-dir--choose (root records)
+  "Prompt for one of the pending changelist RECORDS, then show it from ROOT."
+  (let* ((candidates
+          (append '(("all") ("default" . "default"))
+                  (mapcar (lambda (record)
+                            (let ((change (alist-get 'change record)))
+                              (cons (format "@%s  %s" change
+                                            (car (split-string
+                                                  (string-trim (or (alist-get 'desc record) ""))
+                                                  "\n")))
+                                    change)))
+                          records)))
+         (choice (completing-read "Pending changelist: " candidates nil t))
+         (vc-p4-dir--requested (cdr (assoc choice candidates))))
+    (vc-dir root 'P4)))
+
+(defun vc-p4-dir--pick (dir deadline)
+  "List DIR's pending changelists once its P4 lookup settles, until DEADLINE."
+  (pcase (vc-p4-dir--root dir)
+    ('pending
+     (if (> (float-time) deadline)
+         (message "P4 workspace lookup for %s timed out" dir)
+       (run-at-time 0.05 nil #'vc-p4-dir--pick dir deadline)))
+    ('nil (message "Not in a P4 workspace: %s" dir))
+    (root
+     (let ((client (alist-get 'clientName (car (vc-p4--cached dir '("info"))))))
+       (vc-p4--run-async
+        root
+        (lambda (result)
+          (if (not (eq (plist-get result :status) 'success))
+              (message "P4 pending changelists failed: %s"
+                       (string-trim (or (plist-get result :stdout) "")))
+            (let ((records (ignore-errors (vc-p4--parse-json (plist-get result :stdout)))))
+              ;; Prompt outside the process callback.
+              (run-at-time 0 nil #'vc-p4-dir--choose root records))))
+        "-Mj" "-ztag" "changes" "-l" "-s" "pending" "-c" client)))))
+
+(defun vc-p4-dir-change ()
+  "Pick a pending changelist and list its opened files in vc-dir.
+The listing covers the whole workspace.  Plain `vc-dir' shows all again."
+  (interactive)
+  (message "Looking up pending changelists...")
+  (vc-p4-dir--pick (expand-file-name default-directory)
+                   (+ (float-time) vc-p4-command-timeout)))
 
 (provide 'vc-p4-dir)
 ;;; vc-p4-dir.el ends here

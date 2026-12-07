@@ -90,6 +90,50 @@ Return the changelist number."
       (vc-p4--run dir "reopen" "-c" "default" (vc-p4--escape opened))
       (vc-p4--run dir "change" "-d" change))))
 
+;; Pick a pending changelist; vc-dir on the workspace root then lists
+;; only that changelist's files, until plain vc-dir clears the filter.
+(ert-deftest vc-p4-real-dir-change-shows-one-changelist ()
+  (let* ((dir (file-name-as-directory (getenv "VC_P4_TEST_ROOT")))
+         (opened (expand-file-name "opened.txt" dir))
+         (vc-handled-backends '(P4))
+         (change (vc-p4-dir-test-new-change dir "fix parser\n\tsecond line" opened))
+         candidates buffer)
+    (unwind-protect
+        (progn
+          (clrhash vc-p4--metadata)
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_prompt collection &rest _)
+                       (setq candidates (mapcar #'car collection))
+                       (format "@%s  fix parser" change))))
+            (let ((default-directory dir)) (vc-p4-dir-change))
+            (let ((deadline (+ (float-time) 10)))
+              (while (and (not (setq buffer (vc-p4-dir-test-buffer dir)))
+                          (< (float-time) deadline))
+                (accept-process-output nil 0.01))))
+          (should buffer)
+          (should (member "all" candidates))
+          (should (member "default" candidates))
+          (should (member (format "@%s  fix parser" change) candidates))
+          (vc-p4-integration-drain)
+          (with-current-buffer buffer
+            (should (equal (vc-p4-dir-test-entries) `(("opened.txt" edited ,change))))
+            (should (string-match-p (format "Changelist: @%s (1) fix parser$" change)
+                                    (buffer-string)))
+            ;; A resync of another changelist's file does not add it.
+            (vc-dir-resynch-file (expand-file-name "added.txt" dir))
+            (vc-p4-integration-drain)
+            (should-not (assoc "added.txt" (vc-p4-dir-test-entries))))
+          ;; Plain vc-dir shows every opened file again.
+          (vc-dir dir 'P4)
+          (vc-p4-integration-drain)
+          (with-current-buffer buffer
+            (should (assoc "added.txt" (vc-p4-dir-test-entries)))
+            (should (string-match-p "Changelists: " (buffer-string)))))
+      (when (buffer-live-p buffer)
+        (let ((kill-buffer-query-functions nil)) (kill-buffer buffer)))
+      (vc-p4--run dir "reopen" "-c" "default" (vc-p4--escape opened))
+      (vc-p4--run dir "change" "-d" change))))
+
 ;; A Git repository enclosing the workspace (e.g. dotfiles in ~) must not
 ;; win just because P4 answers later.
 (ert-deftest vc-p4-real-dir-prefers-workspace-inside-git ()
