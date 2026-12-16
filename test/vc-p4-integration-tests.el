@@ -367,6 +367,23 @@
       (with-temp-buffer
         (should (= 0 (vc-p4-diff (list file) nil nil (current-buffer))))))))
 
+;; Opened outside Emacs (e.g. P4V) while the buffer was read-only: P4
+;; replies "currently opened for edit", which checkout must accept.
+(ert-deftest vc-p4-real-server-checkout-externally-opened ()
+  (let* ((vc-handled-backends '(P4))
+         (file (vc-p4-integration-file "opened.txt"))
+         (buffer (find-file-noselect file)))
+    (setq vc-p4-last-error nil)
+    (unwind-protect
+        (with-current-buffer buffer
+          (read-only-mode 1)
+          (vc-p4-integration-drain)
+          (vc-checkout file)
+          (vc-p4-integration-drain)
+          (should-not vc-p4-last-error)
+          (should-not buffer-read-only))
+      (kill-buffer buffer))))
+
 (provide 'vc-p4-integration-tests)
 
 

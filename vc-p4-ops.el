@@ -191,7 +191,12 @@ KEEP-TEXT skips reload for a move.  Newer buffer edits are always preserved."
                           (or (plist-get result :detail) "")
                           (or (plist-get result :stdout) "")))))
   (let ((records (vc-p4--parse-json (plist-get result :stdout))))
-    (unless (cl-some (lambda (record) (alist-get 'action record)) records)
+    ;; Edit of a file opened elsewhere (e.g. P4V) only reports its state.
+    (unless (cl-some (lambda (record)
+                       (or (alist-get 'action record)
+                           (string-match-p " - currently opened for edit\\'"
+                                           (or (alist-get 'data record) ""))))
+                     records)
       (signal 'vc-p4-error
               (list (or (cl-some (lambda (record) (alist-get 'data record)) records)
                         "No file action confirmed"))))))
